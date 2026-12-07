@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check gofmt
+        run: test -z "$(gofmt -l .)"
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./... -count=1
+
+      - name: Build Linux amd64
+        run: go build -trimpath -o /tmp/bili .
+
+      - name: Build Windows amd64
+        run: GOOS=windows GOARCH=amd64 go build -trimpath -o /tmp/bili.exe .
+
+      - name: Build Windows arm64
+        run: GOOS=windows GOARCH=arm64 go build -trimpath -o /tmp/bili-arm64.exe .

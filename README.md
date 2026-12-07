@@ -1,5 +1,8 @@
 # bili-cli
 
+[![CI](https://github.com/weidows/bili-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/weidows/bili-cli/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/weidows/bili-cli)](https://github.com/weidows/bili-cli/releases/latest)
+
 Bilibili 的 Go 命令行客户端：在终端浏览视频、UP 主、收藏、历史与动态，支持字幕、AI 总结、评论、音频提取，以及 AI Agent 友好的结构化输出。
 
 > 本项目是 [jackwener/bilibili-cli](https://github.com/jackwener/bilibili-cli) 的 Go 重写版，直接调用 B 站 Web API，不再依赖 `bilibili-api-python`。命令与输出 schema 保持兼容，旧版凭证文件会在首次运行时自动迁移。
@@ -30,6 +33,8 @@ Bilibili 的 Go 命令行客户端：在终端浏览视频、UP 主、收藏、�
 ```bash
 go install github.com/weidows/bili-cli@latest
 ```
+
+或从 [Releases](https://github.com/weidows/bili-cli/releases/latest) 下载 Windows / Linux / macOS 预编译二进制。
 
 或从源码构建：
 
