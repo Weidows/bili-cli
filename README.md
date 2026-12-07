@@ -238,6 +238,8 @@ downloads/
 - DASH 音视频流会用 `ffmpeg -c copy` 合并为 MP4，需要系统安装 `ffmpeg` 并加入 `PATH`
 - 优先选择 AVC（通常 1080p）以获得较好兼容性；没有 AVC 时选择最高码率流
 - 多P视频会下载全部分P，并统一放进 `<视频标题> [BV号]/` 子目录
+- 无音轨视频（DASH 只有视频流）会直接封装为无声 MP4，不再报“缺少音频流”
+- 付费/充电/大会员视频若只返回预览片段或无法获取视频流，会标记为“不可用”并跳过，不影响其它视频
 - 收藏夹备份需要登录；登录后能获取更高清晰度，未登录可能只能拿到较低画质
 
 ### 音频
@@ -313,7 +315,7 @@ bili audio <BV号|URL> -o ~/data/      # 自定义输出目录
 | `creator` | `{stats}` |
 | `creator-videos` | `{page, count, total, items}` |
 | `creator-edit --dry-run` | `{dry_run, payload}` |
-| `download` | `{source, output_dir, selected, downloaded, skipped, failed}` |
+| `download` | `{source, output_dir, selected, downloaded, covers, skipped, unavailable, failed}` |
 | `download --dry-run` | `{dry_run, source, output_dir, selected, skipped, items}` |
 | 写操作 | `{success, action, ...}` |
 

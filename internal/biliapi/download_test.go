@@ -67,6 +67,58 @@ func TestPlayStreamsDurlFallback(t *testing.T) {
 	}
 }
 
+func TestPlayStreamsAllowsSilentVideo(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/x/web-interface/nav", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, testNavPayload())
+	})
+	mux.HandleFunc("/x/player/wbi/playurl", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"code":0,"data":{"dash":{"duration":3,
+			"video":[{"id":80,"baseUrl":"https://cdn/silent.m4s","bandwidth":1000,"codecs":"avc1.640028"}],
+			"audio":[]}}}`)
+	})
+	c := newTestClient(t, mux, nil)
+	streams, err := c.PlayStreams(context.Background(), "BV1GJ411x7h7", 456)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if streams.Video == nil || streams.Audio != nil {
+		t.Fatalf("unexpected silent streams: %+v", streams)
+	}
+}
+
+func TestPlayStreamsRejectsPreview(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/x/web-interface/nav", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, testNavPayload())
+	})
+	mux.HandleFunc("/x/player/wbi/playurl", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"code":0,"data":{"is_preview":1,"dash":{"duration":10,
+			"video":[{"id":80,"baseUrl":"https://cdn/preview.m4s","bandwidth":1000,"codecs":"avc1.640028"}],
+			"audio":[{"id":30280,"baseUrl":"https://cdn/a.m4s","bandwidth":192}]}}}`)
+	})
+	c := newTestClient(t, mux, nil)
+	_, err := c.PlayStreams(context.Background(), "BV1GJ411x7h7", 456)
+	if !IsKind(err, KindPermissionDenied) {
+		t.Fatalf("expected permission error, got %v", err)
+	}
+}
+
+func TestPlayStreamsNoStreamIsPermissionDenied(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/x/web-interface/nav", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, testNavPayload())
+	})
+	mux.HandleFunc("/x/player/wbi/playurl", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"code":0,"data":{}}`)
+	})
+	c := newTestClient(t, mux, nil)
+	_, err := c.PlayStreams(context.Background(), "BV1GJ411x7h7", 456)
+	if !IsKind(err, KindPermissionDenied) {
+		t.Fatalf("expected permission error, got %v", err)
+	}
+}
+
 func TestSeasonAndUGCSeasonParsing(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/x/polymer/web-space/seasons_archives_list", func(w http.ResponseWriter, r *http.Request) {

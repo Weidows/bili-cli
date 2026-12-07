@@ -2,6 +2,7 @@ package biliapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -33,6 +34,25 @@ func (f *flexInt64) UnmarshalJSON(b []byte) error {
 	*f = flexInt64(v)
 	return nil
 }
+
+// flexBool accepts JSON booleans, 0/1 numbers and their string forms.
+type flexBool bool
+
+func (f *flexBool) UnmarshalJSON(b []byte) error {
+	s := strings.ToLower(strings.TrimSpace(string(b)))
+	s = strings.Trim(s, `"`)
+	switch s {
+	case "1", "true":
+		*f = true
+	case "0", "false", "", "null":
+		*f = false
+	default:
+		return fmt.Errorf("invalid bool value %q", s)
+	}
+	return nil
+}
+
+func (f flexBool) Bool() bool { return bool(f) }
 
 // flexString accepts both JSON strings and numbers.
 type flexString string

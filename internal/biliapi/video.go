@@ -377,10 +377,12 @@ func (c *Client) PlayStreams(ctx context.Context, bvid string, cid int64) (*Medi
 		return nil, err
 	}
 	var payload struct {
-		Dash *struct {
-			Duration int             `json:"duration"`
-			Video    []rawPlayStream `json:"video"`
-			Audio    []rawPlayStream `json:"audio"`
+		IsPreview flexBool `json:"is_preview"`
+		Dash      *struct {
+			Duration  int             `json:"duration"`
+			IsPreview flexBool        `json:"is_preview"`
+			Video     []rawPlayStream `json:"video"`
+			Audio     []rawPlayStream `json:"audio"`
 		} `json:"dash"`
 		Durl []struct {
 			URL       string   `json:"url"`
@@ -389,6 +391,10 @@ func (c *Client) PlayStreams(ctx context.Context, bvid string, cid int64) (*Medi
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return nil, NewError(KindUpstream, "解析播放地址失败: %v", err).Wrap(err)
+	}
+	preview := payload.IsPreview.Bool() || (payload.Dash != nil && payload.Dash.IsPreview.Bool())
+	if preview {
+		return nil, NewError(KindPermissionDenied, "视频 %s 需要付费/充电解锁，当前仅返回预览片段（购买后可下载完整版）", bvid)
 	}
 	out := &MediaStreams{}
 	if payload.Dash != nil {
@@ -416,7 +422,10 @@ func (c *Client) PlayStreams(ctx context.Context, bvid string, cid int64) (*Medi
 		}
 	}
 	if out.Video == nil && out.CombinedURL == "" {
-		return nil, NewError(KindNotFound, "无法获取视频流（可能是会员专属、付费或已失效视频）")
+		if out.Audio != nil {
+			return nil, NewError(KindUpstream, "视频 %s 仅能获取音频流，无法下载视频", bvid)
+		}
+		return nil, NewError(KindPermissionDenied, "无法获取视频流（可能需要付费、充电或大会员解锁，或视频已失效）")
 	}
 	return out, nil
 }

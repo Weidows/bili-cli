@@ -244,8 +244,8 @@ func (r *downloadRunner) downloadPart(ctx context.Context, bvid, partTitle strin
 		}
 		return nil
 	}
-	if streams.Video == nil || streams.Audio == nil {
-		return biliapi.NewError(biliapi.KindNotFound, "视频 %s 缺少视频或音频流", bvid)
+	if streams.Video == nil {
+		return biliapi.NewError(biliapi.KindUpstream, "视频 %s 缺少视频流（可能只有音频流）", bvid)
 	}
 	ffmpeg, err := r.ffmpegPath()
 	if err != nil {
@@ -257,16 +257,25 @@ func (r *downloadRunner) downloadPart(ctx context.Context, bvid, partTitle strin
 	}
 	defer os.RemoveAll(tmpDir)
 	videoPath := filepath.Join(tmpDir, "video.m4s")
-	audioPath := filepath.Join(tmpDir, "audio.m4s")
 	if err := r.downloadFile(ctx, append([]string{streams.Video.URL}, streams.Video.BackupURLs...), videoPath, referer, "视频"); err != nil {
 		return err
 	}
-	if err := r.downloadFile(ctx, append([]string{streams.Audio.URL}, streams.Audio.BackupURLs...), audioPath, referer, "音频"); err != nil {
-		return err
-	}
 	merged := filepath.Join(tmpDir, "merged.mp4")
-	if err := mergeAV(ctx, ffmpeg, videoPath, audioPath, merged); err != nil {
-		return err
+	if streams.Audio != nil {
+		audioPath := filepath.Join(tmpDir, "audio.m4s")
+		if err := r.downloadFile(ctx, append([]string{streams.Audio.URL}, streams.Audio.BackupURLs...), audioPath, referer, "音频"); err != nil {
+			return err
+		}
+		if err := mergeAV(ctx, ffmpeg, videoPath, audioPath, merged); err != nil {
+			return err
+		}
+	} else {
+		// Some very short clips (and silent uploads) have no DASH audio
+		// stream at all. Remux the video-only stream instead of failing.
+		r.a.logf("视频 %s 没有音频轨，仅封装视频流", bvid)
+		if err := remuxVideo(ctx, ffmpeg, videoPath, merged); err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(merged, finalPath); err != nil {
 		return biliapi.NewError(biliapi.KindInternal, "保存视频失败: %v", err)
@@ -415,11 +424,20 @@ func (r *downloadRunner) ffmpegPath() (string, error) {
 }
 
 func mergeAV(ctx context.Context, ffmpeg, video, audio, out string) error {
-	cmd := exec.CommandContext(ctx, ffmpeg,
-		"-hide_banner", "-loglevel", "error", "-y",
-		"-i", video, "-i", audio,
-		"-c", "copy", "-movflags", "+faststart", out,
-	)
+	return ffmpegCopy(ctx, ffmpeg, out, video, audio)
+}
+
+func remuxVideo(ctx context.Context, ffmpeg, video, out string) error {
+	return ffmpegCopy(ctx, ffmpeg, out, video)
+}
+
+func ffmpegCopy(ctx context.Context, ffmpeg, out string, inputs ...string) error {
+	args := []string{"-hide_banner", "-loglevel", "error", "-y"}
+	for _, in := range inputs {
+		args = append(args, "-i", in)
+	}
+	args = append(args, "-c", "copy", "-movflags", "+faststart", out)
+	cmd := exec.CommandContext(ctx, ffmpeg, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -427,7 +445,7 @@ func mergeAV(ctx context.Context, ffmpeg, video, audio, out string) error {
 		if len(msg) > 400 {
 			msg = msg[:400]
 		}
-		return biliapi.NewError(biliapi.KindInternal, "ffmpeg 合并失败: %v (%s)", err, msg)
+		return biliapi.NewError(biliapi.KindInternal, "ffmpeg 处理失败: %v (%s)", err, msg)
 	}
 	return nil
 }

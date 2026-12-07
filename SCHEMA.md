@@ -305,8 +305,11 @@ downloaded:
 covers:
   - downloads/favorites/测试收藏 (123)/标题 [BV1xxxxxxxxx].cover.jpg
 skipped: 0
+unavailable: []
 failed: []
 ```
+
+`unavailable` 记录付费/充电/大会员视频（仅返回预览或无法获取视频流）等无权下载的条目；它们不会让命令以失败退出。无音轨视频会正常下载为无声 MP4。
 
 `download --dry-run`：
 

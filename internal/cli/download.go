@@ -488,6 +488,7 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, dir st
 	files := make([]string, 0)
 	covers := make([]string, 0)
 	failures := make([]map[string]string, 0)
+	unavailable := make([]map[string]string, 0)
 	skipped := preSkipped
 	for idx, item := range toDownload {
 		fmt.Fprintf(a.Err, "▶ %s  %s\n", item.BVID, item.Title)
@@ -504,8 +505,13 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, dir st
 			}
 		}
 		if err != nil {
-			failures = append(failures, map[string]string{"bvid": item.BVID, "error": err.Error()})
-			fmt.Fprintf(a.Err, "❌ %s: %v\n", item.BVID, err)
+			if biliapi.IsKind(err, biliapi.KindPermissionDenied) {
+				unavailable = append(unavailable, map[string]string{"bvid": item.BVID, "error": err.Error()})
+				fmt.Fprintf(a.Err, "⏭️ %s: %v（已跳过）\n", item.BVID, err)
+			} else {
+				failures = append(failures, map[string]string{"bvid": item.BVID, "error": err.Error()})
+				fmt.Fprintf(a.Err, "❌ %s: %v\n", item.BVID, err)
+			}
 			if ctx.Err() != nil {
 				return biliapi.NewError(biliapi.KindNetwork, "下载已取消")
 			}
@@ -528,18 +534,20 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, dir st
 		return biliapi.NewError(biliapi.KindUpstream, "%d 个视频下载失败（详情见 stderr）", len(failures))
 	}
 	payload := map[string]any{
-		"source":     source,
-		"output_dir": dir,
-		"selected":   len(selected),
-		"downloaded": files,
-		"covers":     covers,
-		"skipped":    skipped,
-		"failed":     failures,
+		"source":      source,
+		"output_dir":  dir,
+		"selected":    len(selected),
+		"downloaded":  files,
+		"covers":      covers,
+		"skipped":     skipped,
+		"unavailable": unavailable,
+		"failed":      failures,
 	}
 	if emitted, err := a.emit(payload); emitted {
 		return err
 	}
-	fmt.Fprintf(a.Out, "\n完成：下载 %d 个文件，跳过 %d 个，失败 %d 个\n", len(files), skipped, len(failures))
+	fmt.Fprintf(a.Out, "\n完成：下载 %d 个文件，跳过 %d 个，不可用 %d 个，失败 %d 个\n",
+		len(files), skipped, len(unavailable), len(failures))
 	return nil
 }
 

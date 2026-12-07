@@ -351,6 +351,32 @@ func TestCLIDownloadMultiPartLegacyFlatLayout(t *testing.T) {
 	}
 }
 
+func TestCLIDownloadSkipsPaywalledVideo(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/x/web-interface/nav", navHandler)
+	mux.HandleFunc("/x/web-interface/view", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"code":0,"data":{"bvid":"BV1GJ411x7h7","aid":123,"cid":456,"title":"付费视频","pubdate":1700000000,
+			"duration":60,"owner":{"mid":7,"name":"测试UP"},"stat":{"view":1},
+			"pages":[{"cid":456,"page":1,"part":"P1","duration":60}]}}`)
+	})
+	mux.HandleFunc("/x/player/wbi/playurl", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"code":0,"data":{"is_preview":1,"dash":{"duration":10,
+			"video":[{"id":80,"baseUrl":"http://cdn.invalid/preview.m4s","bandwidth":1000}],
+			"audio":[{"id":30280,"baseUrl":"http://cdn.invalid/a.m4s","bandwidth":192}]}}}`)
+	})
+	root := t.TempDir()
+	_, out, _, err := runCLIWithCred(t, mux, "--json", "download", "video", "BV1GJ411x7h7", "-o", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := decodeEnvelope(t, out.Bytes())
+	data := env.Data.(map[string]any)
+	if len(data["unavailable"].([]any)) != 1 || len(data["failed"].([]any)) != 0 ||
+		len(data["downloaded"].([]any)) != 0 {
+		t.Fatalf("paywalled video should be skipped: %+v", data)
+	}
+}
+
 func TestFFmpegMissing(t *testing.T) {
 	t.Setenv("PATH", "")
 	r := &downloadRunner{a: &App{Err: &bytes.Buffer{}}}
