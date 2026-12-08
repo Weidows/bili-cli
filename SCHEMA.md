@@ -311,6 +311,8 @@ failed: []
 
 `unavailable` 记录付费/充电/大会员视频（仅返回预览或无法获取视频流）等无权下载的条目；它们不会让命令以失败退出。无音轨视频会正常下载为无声 MP4。
 
+增量状态统一保存在 `-o` 输出根目录的 `.bili-cli-download.json`，按 `up/...`、`favorites/...`、`season/...` 分组。
+
 `download --dry-run`：
 
 ```yaml

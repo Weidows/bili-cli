@@ -129,6 +129,77 @@ func TestCLIDownloadFavoritesIncremental(t *testing.T) {
 	}
 }
 
+func TestCLIDownloadGlobalStateFile(t *testing.T) {
+	mux := downloadTestMux(t)
+	mux.HandleFunc("/x/v3/fav/folder/info", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"code":0,"data":{"id":1,"fid":1,"mid":42,"attr":0,"title":"测试收藏",
+			"media_count":1,"upper":{"name":"我"}}}`)
+	})
+	mux.HandleFunc("/x/v3/fav/resource/list", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"code":0,"data":{"has_more":false,"medias":[
+			{"id":1,"bvid":"BV1aaaaaaaaa","title":"A","duration":60,"pubtime":1700000000,"attr":0,"upper":{"name":"u"},"cnt_info":{"play":1}}
+		]}}`)
+	})
+	root := t.TempDir()
+	if _, _, _, err := runCLIWithCred(t, mux, "--json", "download", "video", "BV1GJ411x7h7", "-o", root); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := runCLIWithCred(t, mux, "--json", "download", "favorites", "1", "-o", root); err != nil {
+		t.Fatal(err)
+	}
+	state := loadDownloadState(root)
+	for _, key := range []string{"up/测试UP (7)", "favorites/测试收藏 (1)"} {
+		if state.Sources[key] == nil || len(state.Sources[key].Completed) == 0 {
+			t.Fatalf("missing source %q in global state: %+v", key, state.Sources)
+		}
+	}
+	for _, legacy := range []string{
+		filepath.Join(root, "up", "测试UP (7)", downloadStateFileName),
+		filepath.Join(root, "favorites", "测试收藏 (1)", downloadStateFileName),
+	} {
+		if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+			t.Fatalf("legacy state should be removed: %s", legacy)
+		}
+	}
+	if _, err := os.Stat(stateFilePath(root)); err != nil {
+		t.Fatalf("global state missing: %v", err)
+	}
+}
+
+func TestCLIDownloadMigratesLegacyState(t *testing.T) {
+	mux := downloadTestMux(t)
+	root := t.TempDir()
+	sourceDir := filepath.Join(root, "up", "测试UP (7)")
+	if err := os.MkdirAll(sourceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const filename = "测试视频 [BV1GJ411x7h7].mp4"
+	if err := os.WriteFile(filepath.Join(sourceDir, filename), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"version":1,"completed":{"BV1GJ411x7h7":"` + filename + `"}}`
+	if err := os.WriteFile(stateFilePath(sourceDir), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, out, _, err := runCLIWithCred(t, mux, "--json", "download", "video", "BV1GJ411x7h7", "-o", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := decodeEnvelope(t, out.Bytes())
+	data := env.Data.(map[string]any)
+	if data["skipped"].(float64) != 1 || len(data["downloaded"].([]any)) != 0 {
+		t.Fatalf("legacy state was not used: %+v", data)
+	}
+	if _, err := os.Stat(stateFilePath(sourceDir)); !os.IsNotExist(err) {
+		t.Fatalf("legacy state file should be removed: %v", err)
+	}
+	state := loadDownloadState(root)
+	src := state.Sources["up/测试UP (7)"]
+	if src == nil || src.Completed["BV1GJ411x7h7"] != filename {
+		t.Fatalf("legacy state was not merged: %+v", state.Sources)
+	}
+}
+
 func TestDownloadFilterAndRate(t *testing.T) {
 	f, err := newDownloadFilter(&downloadOptions{
 		since: "2024-01-01", until: "2024-01-31", include: "(?i)go", exclude: "旧", max: 2,
@@ -300,8 +371,7 @@ func TestCLIDownloadMultiPart(t *testing.T) {
 
 	// Without the state file the folder layout must still be detected by
 	// scanning file names, including the cover inside the video folder.
-	sourceDir := filepath.Join(root, "up", "测试UP (7)")
-	if err := os.Remove(stateFilePath(sourceDir)); err != nil {
+	if err := os.Remove(stateFilePath(root)); err != nil {
 		t.Fatal(err)
 	}
 	_, out, _, err = runCLIWithCred(t, mux, "--json", "download", "video", "BV1GJ411x7h7", "-o", root, "--cover")

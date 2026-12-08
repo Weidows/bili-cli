@@ -132,14 +132,14 @@ func newDownloadVideoCommand(a *App) *cobra.Command {
 				}
 				title := firstNonEmptyString(season.Title, "合集 "+strconv.FormatInt(season.ID, 10))
 				dir := downloadSourceDir(root, "season", title, season.ID)
-				return a.runDownload(ctx, c, "合集 "+title, dir, items, o)
+				return a.runDownload(ctx, c, "合集 "+title, root, dir, items, o)
 			}
 			dir := downloadSourceDir(root, "up", info.Owner.Name, info.Owner.Mid)
 			items := []downloadItem{{
 				BVID: bvid, Title: info.Title, PubTime: info.Pubdate,
 				Duration: info.Duration, Cover: info.Pic, Info: info,
 			}}
-			return a.runDownload(ctx, c, "视频 "+bvid, dir, items, o)
+			return a.runDownload(ctx, c, "视频 "+bvid, root, dir, items, o)
 		},
 	}
 	addDownloadFlags(cmd, o)
@@ -192,8 +192,9 @@ func newDownloadFavoritesCommand(a *App) *cobra.Command {
 					break
 				}
 			}
-			dir := downloadSourceDir(expandHome(o.output), "favorites", info.Title, folderID)
-			return a.runDownload(ctx, c, fmt.Sprintf("收藏夹 %s (%d)", info.Title, folderID), dir, items, o)
+			root := expandHome(o.output)
+			dir := downloadSourceDir(root, "favorites", info.Title, folderID)
+			return a.runDownload(ctx, c, fmt.Sprintf("收藏夹 %s (%d)", info.Title, folderID), root, dir, items, o)
 		},
 	}
 	addDownloadFlags(cmd, o)
@@ -231,8 +232,9 @@ func newDownloadUpCommand(a *App) *cobra.Command {
 					BVID: v.BVID, Title: v.Title, PubTime: v.Created, Duration: v.Duration, Cover: v.Pic,
 				})
 			}
-			dir := downloadSourceDir(expandHome(o.output), "up", user.Name, uid)
-			return a.runDownload(ctx, c, fmt.Sprintf("UP %s (%d)", user.Name, uid), dir, items, o)
+			root := expandHome(o.output)
+			dir := downloadSourceDir(root, "up", user.Name, uid)
+			return a.runDownload(ctx, c, fmt.Sprintf("UP %s (%d)", user.Name, uid), root, dir, items, o)
 		},
 	}
 	addDownloadFlags(cmd, o)
@@ -270,8 +272,9 @@ func newDownloadSeasonCommand(a *App) *cobra.Command {
 					BVID: v.BVID, Title: v.Title, PubTime: v.Created, Duration: v.Duration, Cover: v.Pic,
 				})
 			}
-			dir := downloadSourceDir(expandHome(o.output), "season", info.Title, seasonID)
-			return a.runDownload(ctx, c, fmt.Sprintf("合集 %s (%d)", info.Title, seasonID), dir, items, o)
+			root := expandHome(o.output)
+			dir := downloadSourceDir(root, "season", info.Title, seasonID)
+			return a.runDownload(ctx, c, fmt.Sprintf("合集 %s (%d)", info.Title, seasonID), root, dir, items, o)
 		},
 	}
 	addDownloadFlags(cmd, o)
@@ -414,7 +417,7 @@ func (f *downloadFilter) apply(items []downloadItem) []downloadItem {
 	return out
 }
 
-func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, dir string, items []downloadItem, opts *downloadOptions) error {
+func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, root, dir string, items []downloadItem, opts *downloadOptions) error {
 	filter, err := newDownloadFilter(opts)
 	if err != nil {
 		return err
@@ -423,7 +426,8 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, dir st
 		return biliapi.NewError(biliapi.KindInvalidInput, "--interval 不能为负数")
 	}
 	selected := filter.apply(items)
-	state := loadDownloadState(dir)
+	state := loadDownloadState(root)
+	completed := state.completedFor(root, dir)
 	runner, err := newDownloadRunner(a, c, opts.limitRate)
 	if err != nil {
 		return err
@@ -443,7 +447,7 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, dir st
 			hasParts := false
 			if item.CID == 0 {
 				prefix := item.BVID + "#"
-				for k := range state.Completed {
+				for k := range completed {
 					if !strings.HasPrefix(k, prefix) {
 						continue
 					}
@@ -465,12 +469,12 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, dir st
 				}
 			}
 			if !hasParts {
-				if file := state.Completed[key]; file != "" {
+				if file := completed[key]; file != "" {
 					if fileExists(filepath.Join(dir, file)) {
 						preSkipped++
 						continue
 					}
-					delete(state.Completed, key)
+					delete(completed, key)
 				}
 			}
 		}
@@ -492,7 +496,7 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, dir st
 	skipped := preSkipped
 	for idx, item := range toDownload {
 		fmt.Fprintf(a.Err, "▶ %s  %s\n", item.BVID, item.Title)
-		got, gotCovers, partSkipped, err := runner.downloadVideo(ctx, item, dir, state, opts)
+		got, gotCovers, partSkipped, err := runner.downloadVideo(ctx, item, root, dir, state, opts)
 		skipped += partSkipped
 		files = append(files, got...)
 		covers = append(covers, gotCovers...)
@@ -529,7 +533,7 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, dir st
 			}
 		}
 	}
-	_ = state.save(dir)
+	_ = state.save(root)
 	if len(failures) > 0 {
 		return biliapi.NewError(biliapi.KindUpstream, "%d 个视频下载失败（详情见 stderr）", len(failures))
 	}

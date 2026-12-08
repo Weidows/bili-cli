@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,8 +18,15 @@ import (
 	"github.com/weidows/bili-cli/internal/biliapi"
 )
 
+const downloadStateFileName = ".bili-cli-download.json"
+
 type downloadState struct {
-	Version   int               `json:"version"`
+	Version int                             `json:"version"`
+	Sources map[string]*downloadSourceState `json:"sources"`
+	legacy  []string                        `json:"-"`
+}
+
+type downloadSourceState struct {
 	Completed map[string]string `json:"completed"`
 }
 
@@ -44,37 +52,120 @@ func newDownloadRunner(a *App, c *biliapi.Client, rateLimit string) (*downloadRu
 	return &downloadRunner{a: a, c: c, rate: rate}, nil
 }
 
-func stateFilePath(dir string) string {
-	return filepath.Join(dir, ".bili-cli-download.json")
+func stateFilePath(root string) string {
+	return filepath.Join(root, downloadStateFileName)
 }
 
-func loadDownloadState(dir string) *downloadState {
-	state := &downloadState{Version: 1, Completed: map[string]string{}}
-	b, err := os.ReadFile(stateFilePath(dir))
+func sourceStateKey(root, dir string) string {
+	rel, err := filepath.Rel(root, dir)
 	if err != nil {
-		return state
+		return filepath.ToSlash(dir)
 	}
-	var raw downloadState
-	if json.Unmarshal(b, &raw) != nil {
-		return state
+	return filepath.ToSlash(rel)
+}
+
+func loadDownloadState(root string) *downloadState {
+	state := &downloadState{Version: 2, Sources: map[string]*downloadSourceState{}}
+	if b, err := os.ReadFile(stateFilePath(root)); err == nil {
+		var raw downloadState
+		if json.Unmarshal(b, &raw) == nil && raw.Sources != nil {
+			state.Sources = raw.Sources
+		}
 	}
-	if raw.Completed != nil {
-		state.Completed = raw.Completed
-	}
-	state.Version = 1
+	state.migrateLegacy(root)
 	return state
 }
 
-func (s *downloadState) save(dir string) error {
-	s.Version = 1
-	if s.Completed == nil {
-		s.Completed = map[string]string{}
+func (s *downloadState) completedFor(root, dir string) map[string]string {
+	key := sourceStateKey(root, dir)
+	src := s.Sources[key]
+	if src == nil {
+		src = &downloadSourceState{Completed: map[string]string{}}
+		s.Sources[key] = src
+	}
+	if src.Completed == nil {
+		src.Completed = map[string]string{}
+	}
+	return src.Completed
+}
+
+// migrateLegacy merges the old per-source .bili-cli-download.json files into
+// the global state. The files are deleted after the global state is saved.
+func (s *downloadState) migrateLegacy(root string) {
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return nil
+		}
+		depth := 0
+		if rel != "." {
+			depth = len(strings.Split(filepath.ToSlash(rel), "/"))
+		}
+		if d.IsDir() {
+			if depth >= 3 {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.Name() != downloadStateFileName || depth < 2 {
+			return nil
+		}
+		s.mergeLegacy(root, filepath.Dir(path), path)
+		return nil
+	})
+}
+
+func (s *downloadState) mergeLegacy(root, sourceDir, path string) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var raw struct {
+		Completed map[string]string               `json:"completed"`
+		Sources   map[string]*downloadSourceState `json:"sources"`
+	}
+	if json.Unmarshal(b, &raw) != nil {
+		return
+	}
+	key := sourceStateKey(root, sourceDir)
+	dest := s.Sources[key]
+	if dest == nil {
+		dest = &downloadSourceState{Completed: map[string]string{}}
+		s.Sources[key] = dest
+	}
+	if dest.Completed == nil {
+		dest.Completed = map[string]string{}
+	}
+	for k, v := range raw.Completed {
+		if _, exists := dest.Completed[k]; !exists {
+			dest.Completed[k] = v
+		}
+	}
+	s.legacy = append(s.legacy, path)
+}
+
+func (s *downloadState) save(root string) error {
+	s.Version = 2
+	if s.Sources == nil {
+		s.Sources = map[string]*downloadSourceState{}
+	}
+	for key, src := range s.Sources {
+		if src == nil || len(src.Completed) == 0 {
+			delete(s.Sources, key)
+			continue
+		}
 	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".bili-state-*")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(root, ".bili-state-*")
 	if err != nil {
 		return err
 	}
@@ -91,10 +182,17 @@ func (s *downloadState) save(dir string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, stateFilePath(dir))
+	if err := os.Rename(name, stateFilePath(root)); err != nil {
+		return err
+	}
+	for _, path := range s.legacy {
+		_ = os.Remove(path)
+	}
+	s.legacy = nil
+	return nil
 }
 
-func (r *downloadRunner) downloadVideo(ctx context.Context, item downloadItem, dir string, state *downloadState, opts *downloadOptions) ([]string, []string, int, error) {
+func (r *downloadRunner) downloadVideo(ctx context.Context, item downloadItem, root, dir string, state *downloadState, opts *downloadOptions) ([]string, []string, int, error) {
 	var (
 		title string
 		parts []downloadPart
@@ -129,6 +227,7 @@ func (r *downloadRunner) downloadVideo(ctx context.Context, item downloadItem, d
 		return nil, nil, 0, biliapi.NewError(biliapi.KindNotFound, "未找到可下载的视频分P: %s", item.BVID)
 	}
 	multi := len(parts) > 1 || (item.CID > 0 && item.Page > 1)
+	completed := state.completedFor(root, dir)
 	folder := ""
 	videoDir := dir
 	if multi {
@@ -152,16 +251,16 @@ func (r *downloadRunner) downloadVideo(ctx context.Context, item downloadItem, d
 			relPath = filepath.Join(folder, filename)
 		}
 		if !opts.force {
-			if existing := state.Completed[key]; existing != "" {
+			if existing := completed[key]; existing != "" {
 				if fileExists(filepath.Join(dir, existing)) {
 					skipped++
 					continue
 				}
-				delete(state.Completed, key)
+				delete(completed, key)
 			}
 			if existing := findExistingVideo(dir, videoDir, item.BVID, page, multi); existing != "" {
-				state.Completed[key] = existing
-				_ = state.save(dir)
+				completed[key] = existing
+				_ = state.save(root)
 				skipped++
 				r.a.logf("已存在，跳过: %s", existing)
 				continue
@@ -170,8 +269,8 @@ func (r *downloadRunner) downloadVideo(ctx context.Context, item downloadItem, d
 		if err := r.downloadPart(ctx, item.BVID, part.Title, part.CID, page, multi, filename, videoDir); err != nil {
 			return files, nil, skipped, err
 		}
-		state.Completed[key] = relPath
-		if err := state.save(dir); err != nil {
+		completed[key] = relPath
+		if err := state.save(root); err != nil {
 			return files, nil, skipped, biliapi.NewError(biliapi.KindInternal, "保存下载状态失败: %v", err)
 		}
 		files = append(files, filepath.Join(videoDir, filename))
@@ -197,13 +296,13 @@ func (r *downloadRunner) downloadVideo(ctx context.Context, item downloadItem, d
 			coverPath := filepath.Join(dir, relCover)
 			skipCover := false
 			if !opts.force {
-				if existing := state.Completed[key]; existing != "" && fileExists(filepath.Join(dir, existing)) {
+				if existing := completed[key]; existing != "" && fileExists(filepath.Join(dir, existing)) {
 					skipCover = true
 				}
 				if !skipCover {
 					if existing := findExistingCover(dir, item.BVID); existing != "" {
-						state.Completed[key] = existing
-						_ = state.save(dir)
+						completed[key] = existing
+						_ = state.save(root)
 						skipCover = true
 					}
 				}
@@ -216,8 +315,8 @@ func (r *downloadRunner) downloadVideo(ctx context.Context, item downloadItem, d
 				if err := r.downloadFile(ctx, []string{coverURL}, coverPath, referer, "封面"); err != nil {
 					return files, covers, skipped, err
 				}
-				state.Completed[key] = relCover
-				if err := state.save(dir); err != nil {
+				completed[key] = relCover
+				if err := state.save(root); err != nil {
 					return files, covers, skipped, biliapi.NewError(biliapi.KindInternal, "保存下载状态失败: %v", err)
 				}
 				covers = append(covers, coverPath)

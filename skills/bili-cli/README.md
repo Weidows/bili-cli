@@ -138,7 +138,7 @@ bili audio BV1xx411c7mD --segment 25 -o ./out --yaml
 - `creator-delete` 不可恢复；写操作失败时不要盲目重试。
 - 批量添加收藏是逐条请求，视频很多时较慢；收藏夹封面只接受 URL。
 - `favorites remove/move/copy` 的内容参数支持 BV、av、URL、裸 aid 或 `ID:类型`（2 视频、12 音频、21 合集）。
-- 视频下载默认顺序执行并按 `--limit-rate` 限速；`--interval 60s` 可在视频之间等待；增量状态在输出目录的 `.bili-cli-download.json`，再次执行会跳过已完成视频。
+- 视频下载默认顺序执行并按 `--limit-rate` 限速；`--interval 60s` 可在视频之间等待；增量状态统一在输出根目录的 `.bili-cli-download.json`，按来源目录分组，旧版来源级状态会自动合并删除。
 - `--min-duration` / `--max-duration` 按视频总时长筛选，支持 `90s`、`10m`、`1h30m`、`10min`；多P视频按整段总时长判断，时长未知的视频在启用筛选时会被跳过。
 - 单P视频直接放在来源目录；多P视频建立 `<标题> [BV号]/` 子目录，分P命名为 `P1 ...`、`P2 ...`，封面为子目录内 `cover.*`。
 - `--cover` 下载独立封面图片，不会嵌入视频；单P封面与视频同级，多P封面在视频子目录内。
