@@ -495,7 +495,9 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, root, 
 	unavailable := make([]map[string]string, 0)
 	skipped := preSkipped
 	for idx, item := range toDownload {
-		fmt.Fprintf(a.Err, "▶ %s  %s\n", item.BVID, item.Title)
+		runner.setBatch(idx+1, len(toDownload))
+		batch := batchProgressPrefix(idx+1, len(toDownload))
+		fmt.Fprintf(a.Err, "▶ %s%s  %s\n", batch, item.BVID, item.Title)
 		got, gotCovers, partSkipped, err := runner.downloadVideo(ctx, item, root, dir, state, opts)
 		skipped += partSkipped
 		files = append(files, got...)
@@ -523,7 +525,7 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, root, 
 		// Only throttle after an actual video download. Re-runs where
 		// everything is skipped should finish immediately.
 		if idx < len(toDownload)-1 && opts.interval > 0 && len(got) > 0 {
-			fmt.Fprintf(a.Err, "⏳ 等待 %s 后继续下一个视频...\n", opts.interval)
+			fmt.Fprintf(a.Err, "⏳ %s等待 %s 后继续下一个视频...\n", batch, opts.interval)
 			timer := time.NewTimer(opts.interval)
 			select {
 			case <-ctx.Done():

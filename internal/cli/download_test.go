@@ -537,3 +537,81 @@ func TestCLIDownloadDryRunHumanTableStaysCompact(t *testing.T) {
 		}
 	}
 }
+
+func TestCLIDownloadShowsBatchProgress(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/x/web-interface/nav", navHandler)
+	mux.HandleFunc("/x/v3/fav/folder/info", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"code":0,"data":{"id":1,"fid":1,"mid":42,"attr":0,"title":"测试收藏",
+			"media_count":3,"upper":{"name":"我"}}}`)
+	})
+	mux.HandleFunc("/x/v3/fav/resource/list", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"code":0,"data":{"has_more":false,"medias":[
+			{"id":1,"bvid":"BV1aaaaaaaaa","title":"A","duration":60,"pubtime":1700000000,"attr":0,"upper":{"name":"u"},"cnt_info":{"play":1}},
+			{"id":2,"bvid":"BV1bbbbbbbbb","title":"B","duration":61,"pubtime":1700000001,"attr":0,"upper":{"name":"u"},"cnt_info":{"play":2}},
+			{"id":3,"bvid":"BV1ccccccccc","title":"C","duration":62,"pubtime":1700000002,"attr":0,"upper":{"name":"u"},"cnt_info":{"play":3}}
+		]}}`)
+	})
+	mux.HandleFunc("/x/web-interface/view", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"code":0,"data":{"bvid":%q,"aid":123,"cid":456,"title":"测试视频","pubdate":1700000000,
+			"duration":60,"owner":{"mid":7,"name":"测试UP"},"stat":{"view":1},
+			"pages":[{"cid":456,"page":1,"part":"P1","duration":60}]}}`, r.URL.Query().Get("bvid"))
+	})
+	mux.HandleFunc("/x/player/wbi/playurl", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"code":0,"data":{"durl":[{"url":"http://%s/file/%s.mp4"}]}}`, r.Host, r.URL.Query().Get("bvid"))
+	})
+	mux.HandleFunc("/file/", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "fake-video-bytes")
+	})
+	root := t.TempDir()
+	_, out, errOut, err := runCLIWithCred(t, mux, "download", "favorites", "1", "-o", root)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, errOut.String())
+	}
+	progress := errOut.String()
+	for _, want := range []string{
+		"待下载 3 个",
+		"▶ [1/3] BV1aaaaaaaaa",
+		"▶ [2/3] BV1bbbbbbbbb",
+		"▶ [3/3] BV1ccccccccc",
+		"  [1/3] 下载视频...",
+		"  [3/3] 下载视频...",
+		"  [2/3] 完成视频: ",
+	} {
+		if !strings.Contains(progress, want) {
+			t.Fatalf("progress output missing %q:\n%s", want, progress)
+		}
+	}
+	// The batch counter must follow the download order, not repeat the last one.
+	if strings.Index(progress, "▶ [1/3]") > strings.Index(progress, "▶ [3/3]") {
+		t.Fatalf("batch markers out of order:\n%s", progress)
+	}
+	if files, _ := filepath.Glob(filepath.Join(root, "favorites", "*", "*.mp4")); len(files) != 3 {
+		t.Fatalf("files = %v", files)
+	}
+	_ = out
+}
+
+func TestDownloadRunnerProgressPrefix(t *testing.T) {
+	r := &downloadRunner{a: &App{Err: &bytes.Buffer{}}}
+	if got := r.progressPrefix(); got != "" {
+		t.Fatalf("single video prefix = %q", got)
+	}
+	r.setBatch(2, 5)
+	if got := r.progressPrefix(); got != "[2/5] " {
+		t.Fatalf("batch prefix = %q", got)
+	}
+	r.partTotal, r.partIndex = 3, 1
+	if got := r.progressPrefix(); got != "[2/5] P1/3 " {
+		t.Fatalf("part prefix = %q", got)
+	}
+	// A single-P video never shows a part counter.
+	r.setBatch(1, 1)
+	if got := r.progressPrefix(); got != "P1/3 " {
+		t.Fatalf("part only prefix = %q", got)
+	}
+	r.partTotal, r.partIndex = 0, 0
+	if got := r.progressPrefix(); got != "" {
+		t.Fatalf("reset prefix = %q", got)
+	}
+}

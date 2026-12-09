@@ -42,6 +42,14 @@ type downloadRunner struct {
 	rate          int64
 	ffmpeg        string
 	ffmpegChecked bool
+
+	// Batch progress shown in front of each download line, e.g. "[3/120]".
+	// videoIndex/videoTotal count videos of the current batch, partIndex and
+	// partTotal count the parts of the video being downloaded.
+	videoIndex int
+	videoTotal int
+	partIndex  int
+	partTotal  int
 }
 
 func newDownloadRunner(a *App, c *biliapi.Client, rateLimit string) (*downloadRunner, error) {
@@ -50,6 +58,39 @@ func newDownloadRunner(a *App, c *biliapi.Client, rateLimit string) (*downloadRu
 		return nil, err
 	}
 	return &downloadRunner{a: a, c: c, rate: rate}, nil
+}
+
+// setBatch tells the runner which video of how many is being downloaded so
+// every progress line carries the batch position.
+func (r *downloadRunner) setBatch(index, total int) {
+	r.videoIndex = index
+	r.videoTotal = total
+}
+
+// batchProgressPrefix renders "[3/120]" while a batch is running; a single
+// video download keeps its output unchanged.
+func batchProgressPrefix(index, total int) string {
+	if total <= 1 || index <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("[%d/%d] ", index, total)
+}
+
+func (r *downloadRunner) batchPrefix() string {
+	return batchProgressPrefix(r.videoIndex, r.videoTotal)
+}
+
+// partPrefix renders "P2/5 " for multi-P videos, empty otherwise.
+func (r *downloadRunner) partPrefix() string {
+	if r.partTotal <= 1 || r.partIndex <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("P%d/%d ", r.partIndex, r.partTotal)
+}
+
+// progressPrefix combines the batch and part position, e.g. "[3/120] P2/5 ".
+func (r *downloadRunner) progressPrefix() string {
+	return r.batchPrefix() + r.partPrefix()
 }
 
 func stateFilePath(root string) string {
@@ -236,7 +277,14 @@ func (r *downloadRunner) downloadVideo(ctx context.Context, item downloadItem, r
 	}
 	var files []string
 	skipped := 0
+	r.partTotal = len(parts)
+	r.partIndex = 0
+	defer func() {
+		r.partTotal = 0
+		r.partIndex = 0
+	}()
 	for _, part := range parts {
+		r.partIndex++
 		page := part.Page
 		if page <= 0 {
 			page = 1
@@ -451,12 +499,13 @@ func (r *downloadRunner) downloadOnce(ctx context.Context, url, path, referer, l
 
 func (r *downloadRunner) copyWithRate(ctx context.Context, dst io.Writer, src io.Reader, total int64, label string) (int64, error) {
 	interactive := isTTY(r.a.Err)
+	prefix := r.progressPrefix()
 	buf := make([]byte, 64*1024)
 	var written int64
 	start := time.Now()
 	lastPrint := time.Time{}
 	if !interactive {
-		fmt.Fprintf(r.a.Err, "  下载%s...\n", label)
+		fmt.Fprintf(r.a.Err, "  %s下载%s...\n", prefix, label)
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -483,10 +532,10 @@ func (r *downloadRunner) copyWithRate(ctx context.Context, dst io.Writer, src io
 			if interactive && time.Since(lastPrint) > 200*time.Millisecond {
 				lastPrint = time.Now()
 				if total > 0 {
-					fmt.Fprintf(r.a.Err, "\r  %s %5.1f%% (%s / %s)", label,
+					fmt.Fprintf(r.a.Err, "\r  %s%s %5.1f%% (%s / %s)", prefix, label,
 						float64(written)/float64(total)*100, humanSize(written), humanSize(total))
 				} else {
-					fmt.Fprintf(r.a.Err, "\r  %s %s", label, humanSize(written))
+					fmt.Fprintf(r.a.Err, "\r  %s%s %s", prefix, label, humanSize(written))
 				}
 			}
 		}
@@ -498,9 +547,9 @@ func (r *downloadRunner) copyWithRate(ctx context.Context, dst io.Writer, src io
 		}
 	}
 	if interactive {
-		fmt.Fprintf(r.a.Err, "\r  %s 100%% (%s)%s\n", label, humanSize(written), strings.Repeat(" ", 12))
+		fmt.Fprintf(r.a.Err, "\r  %s%s 100%% (%s)%s\n", prefix, label, humanSize(written), strings.Repeat(" ", 12))
 	} else {
-		fmt.Fprintf(r.a.Err, "  完成%s: %s\n", label, humanSize(written))
+		fmt.Fprintf(r.a.Err, "  %s完成%s: %s\n", prefix, label, humanSize(written))
 	}
 	return written, nil
 }
