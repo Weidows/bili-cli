@@ -571,9 +571,9 @@ func TestCLIDownloadShowsBatchProgress(t *testing.T) {
 	progress := errOut.String()
 	for _, want := range []string{
 		"待下载 3 个",
-		"▶ [1/3] BV1aaaaaaaaa",
-		"▶ [2/3] BV1bbbbbbbbb",
-		"▶ [3/3] BV1ccccccccc",
+		"[1/3] ▶ BV1aaaaaaaaa",
+		"[2/3] ▶ BV1bbbbbbbbb",
+		"[3/3] ▶ BV1ccccccccc",
 		"  [1/3] 下载视频...",
 		"  [3/3] 下载视频...",
 		"  [2/3] 完成视频: ",
@@ -583,7 +583,7 @@ func TestCLIDownloadShowsBatchProgress(t *testing.T) {
 		}
 	}
 	// The batch counter must follow the download order, not repeat the last one.
-	if strings.Index(progress, "▶ [1/3]") > strings.Index(progress, "▶ [3/3]") {
+	if strings.Index(progress, "[1/3] ▶") > strings.Index(progress, "[3/3] ▶") {
 		t.Fatalf("batch markers out of order:\n%s", progress)
 	}
 	if files, _ := filepath.Glob(filepath.Join(root, "favorites", "*", "*.mp4")); len(files) != 3 {

@@ -497,7 +497,7 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, root, 
 	for idx, item := range toDownload {
 		runner.setBatch(idx+1, len(toDownload))
 		batch := batchProgressPrefix(idx+1, len(toDownload))
-		fmt.Fprintf(a.Err, "▶ %s%s  %s\n", batch, item.BVID, item.Title)
+		fmt.Fprintf(a.Err, "%s▶ %s  %s\n", batch, item.BVID, item.Title)
 		got, gotCovers, partSkipped, err := runner.downloadVideo(ctx, item, root, dir, state, opts)
 		skipped += partSkipped
 		files = append(files, got...)
@@ -513,10 +513,10 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, root, 
 		if err != nil {
 			if biliapi.IsKind(err, biliapi.KindPermissionDenied) {
 				unavailable = append(unavailable, map[string]string{"bvid": item.BVID, "error": err.Error()})
-				fmt.Fprintf(a.Err, "⏭️ %s: %v（已跳过）\n", item.BVID, err)
+				fmt.Fprintf(a.Err, "%s⏭️ %s: %v（已跳过）\n", batch, item.BVID, err)
 			} else {
 				failures = append(failures, map[string]string{"bvid": item.BVID, "error": err.Error()})
-				fmt.Fprintf(a.Err, "❌ %s: %v\n", item.BVID, err)
+				fmt.Fprintf(a.Err, "%s❌ %s: %v\n", batch, item.BVID, err)
 			}
 			if ctx.Err() != nil {
 				return biliapi.NewError(biliapi.KindNetwork, "下载已取消")
@@ -525,7 +525,7 @@ func (a *App) runDownload(ctx context.Context, c *biliapi.Client, source, root, 
 		// Only throttle after an actual video download. Re-runs where
 		// everything is skipped should finish immediately.
 		if idx < len(toDownload)-1 && opts.interval > 0 && len(got) > 0 {
-			fmt.Fprintf(a.Err, "⏳ %s等待 %s 后继续下一个视频...\n", batch, opts.interval)
+			fmt.Fprintf(a.Err, "%s⏳ 等待 %s 后继续下一个视频...\n", batch, opts.interval)
 			timer := time.NewTimer(opts.interval)
 			select {
 			case <-ctx.Done():
