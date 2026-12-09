@@ -17,7 +17,7 @@ import (
 )
 
 // Version is injected at build time when desired.
-var Version = "0.7.2"
+var Version = "0.7.3"
 
 type credMode int
 
